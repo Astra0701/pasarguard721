@@ -1,3 +1,4 @@
+# Pinned upstream engine artifacts are checksum-verified before Android compilation.
 name: Android debug build and unit tests
 
 on:

@@ -143,7 +143,7 @@ private class XrayCoreBridge(private val vpnService: VpnService) {
 
     private fun apiClass(): Class<*> {
         libClass?.let { return it }
-        val candidates = listOf("libXray.LibXray", "libxray.LibXray", "com.xtls.libXray.LibXray")
+        val candidates = listOf("go.libXray.LibXray", "libXray.LibXray", "libxray.LibXray", "com.xtls.libXray.LibXray")
         val found = candidates.firstNotNullOfOrNull { name ->
             runCatching { Class.forName(name) }.getOrNull()
         } ?: throw IllegalStateException("libXray Android AAR is missing or has an unknown binding package")

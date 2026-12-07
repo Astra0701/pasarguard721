@@ -24,3 +24,6 @@
 -keep class libXray.** { *; }
 -keep interface libXray.** { *; }
 -keep class hev.htproxy.** { *; }
+
+-keep class go.libXray.** { *; }
+-keep interface go.libXray.** { *; }
