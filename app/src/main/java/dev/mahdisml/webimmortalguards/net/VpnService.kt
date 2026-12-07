@@ -22,6 +22,7 @@ import dev.mahdisml.webimmortalguards.Strings.package_name
 import dev.mahdisml.webimmortalguards.Strings.start_action
 import dev.mahdisml.webimmortalguards.Strings.stop_action
 import dev.mahdisml.webimmortalguards.Strings.vpn_address
+import dev.mahdisml.webimmortalguards.core.SmartCoreEngine
 import java.io.IOException
 
 class VpnService : AndroidVpnService() {
@@ -29,6 +30,7 @@ class VpnService : AndroidVpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var starting = false
     private var generation = 0
+    private var smartCoreEngine: SmartCoreEngine? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -105,6 +107,7 @@ class VpnService : AndroidVpnService() {
                     }
                     vpnInterface = established
                     starting = false
+                    smartCoreEngine = SmartCoreEngine(this@VpnService, vpnAdapter).also { it.start() }
                 } catch (e: Exception) {
                     Log.e("Sml", "Unable to establish VPN interface", e)
                     failStart()
@@ -119,6 +122,8 @@ class VpnService : AndroidVpnService() {
     private fun failStart() {
         generation++
         starting = false
+        smartCoreEngine?.stop()
+        smartCoreEngine = null
         vpnAdapter.stop()
         closeVpnInterface()
         try {
