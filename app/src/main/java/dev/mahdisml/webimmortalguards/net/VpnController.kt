@@ -17,5 +17,5 @@ class VpnController(private val ctx: Context) {
         ContextCompat.startForegroundService(ctx, intent)
     }
 
-    fun isOn(): Boolean = VpnService.isServiceRunning
+    fun isOn(): Boolean = VpnService.isServiceRunning()
 }
