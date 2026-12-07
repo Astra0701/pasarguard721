@@ -1,13 +1,10 @@
 package dev.mahdisml.webimmortalguards.net
 
-import android.os.Handler
-import android.os.Looper
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class VpnAdapter {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var module: PyObject? = null
     @Volatile private var started = false
     private val lifecycleGeneration = AtomicInteger(0)
@@ -73,17 +69,7 @@ class VpnAdapter {
     }
 
     fun release() {
-        lifecycleGeneration.incrementAndGet()
-        val py = module
-        module = null
-        started = false
-        scope.launch {
-            try {
-                py?.callAttr("stop")
-            } catch (_: Exception) {
-            } finally {
-                scope.cancel()
-            }
-        }
+        // Invalidate any in-flight start and let stop() finish on the IO scope.
+        stop()
     }
 }
