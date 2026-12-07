@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Owns the Python proxy lifecycle. Python binds its listening socket before
@@ -20,22 +21,27 @@ class VpnAdapter {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var module: PyObject? = null
     @Volatile private var started = false
+    private val lifecycleGeneration = AtomicInteger(0)
 
     fun start(onReady: (Boolean) -> Unit) {
         if (started) {
             onReady(isOn())
             return
         }
+        val generation = lifecycleGeneration.incrementAndGet()
         scope.launch {
             val success = try {
                 val py = Python.getInstance().getModule("smlwb")
                 val result = py.callAttr("start")
                 val running = result?.toBoolean() == true && py.callAttr("is_running").toBoolean()
-                if (running) {
+                if (running && lifecycleGeneration.get() == generation) {
                     module = py
                     started = true
+                    true
+                } else {
+                    if (running) py.callAttr("stop")
+                    false
                 }
-                running
             } catch (_: Exception) {
                 false
             }
@@ -44,6 +50,7 @@ class VpnAdapter {
     }
 
     fun stop() {
+        lifecycleGeneration.incrementAndGet()
         val py = module
         module = null
         started = false
@@ -66,7 +73,17 @@ class VpnAdapter {
     }
 
     fun release() {
-        stop()
-        scope.cancel()
+        lifecycleGeneration.incrementAndGet()
+        val py = module
+        module = null
+        started = false
+        scope.launch {
+            try {
+                py?.callAttr("stop")
+            } catch (_: Exception) {
+            } finally {
+                scope.cancel()
+            }
+        }
     }
 }
