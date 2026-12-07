@@ -1,4 +1,4 @@
-name: Android debug build
+name: Android debug build and unit tests
 
 on:
   push:
@@ -30,6 +30,9 @@ jobs:
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
       - name: Build debug APK
         run: ./gradlew --no-daemon --stacktrace assembleDebug
