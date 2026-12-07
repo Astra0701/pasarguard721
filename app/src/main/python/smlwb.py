@@ -30,6 +30,13 @@ DNS_cache = {}
 IP_DL_traffic = {}
 IP_UL_traffic = {}
 
+# Lifecycle state for the local proxy. The listener is started synchronously so
+# Android only establishes the VPN after the proxy socket is ready.
+_server = None
+_server_thread = None
+_server_lock = threading.RLock()
+_stop_event = threading.Event()
+
 
 class DnsOverFragment:
     def __init__(self):
@@ -139,6 +146,7 @@ class ThreadedServer(object):
         self.port = port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.settimeout(0.5)
         self.sock.bind((self.host, self.port))
 
     def listen(self):
@@ -265,6 +273,44 @@ def send_data_in_fragment(data, sock):
         print('----------finish------------')
 
 
+def start():
+    """Bind the proxy socket before returning, then serve clients in a daemon thread."""
+    global _server, _server_thread
+    with _server_lock:
+        if _server_thread is not None and _server_thread.is_alive():
+            return True
+        _stop_event.clear()
+        server = ThreadedServer('127.0.0.1', listen_PORT)
+        _server = server
+        _server_thread = threading.Thread(target=server.listen, name="smlwb-proxy", daemon=True)
+        _server_thread.start()
+        return server.sock.fileno() >= 0
+
+
+def is_running():
+    with _server_lock:
+        return (_server is not None and _server_thread is not None
+                and _server_thread.is_alive() and _server.sock.fileno() >= 0
+                and not _stop_event.is_set())
+
+
+def stop():
+    """Stop accepting new clients and release the listening port."""
+    global _server, _server_thread
+    with _server_lock:
+        _stop_event.set()
+        server = _server
+        thread = _server_thread
+        _server = None
+        _server_thread = None
+    if server is not None:
+        server.close()
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        thread.join(timeout=1.5)
+
+
 def main():
-    print("Now listening at: 127.0.0.1:" + str(listen_PORT))
-    ThreadedServer('', listen_PORT).listen()
+    # Backwards-compatible entry point for older callers.
+    start()
+    while is_running():
+        time.sleep(0.25)
