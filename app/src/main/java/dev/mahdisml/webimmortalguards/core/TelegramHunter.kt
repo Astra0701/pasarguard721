@@ -186,6 +186,24 @@ internal object ConfigCache {
         return output.length()
     }
 
+    @Synchronized
+    fun getCandidates(context: Context): List<String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val items = runCatching { JSONArray(prefs.getString(KEY_ITEMS, "[]")) }.getOrNull()
+            ?: return emptyList()
+        val candidates = ArrayList<Pair<Long, String>>()
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val uri = item.optString("uri")
+            val fetchedAt = item.optLong("fetchedAt", 0L)
+            if (uri.isNotBlank() && now - fetchedAt in 0..MAX_AGE_MS) {
+                candidates += fetchedAt to uri
+            }
+        }
+        return candidates.sortedByDescending { it.first }.map { it.second }
+    }
+
     fun markChecked(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()

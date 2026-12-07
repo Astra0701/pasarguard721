@@ -7,8 +7,6 @@ import android.app.PendingIntent.FLAG_IMMUTABLE
 import android.app.PendingIntent.FLAG_UPDATE_CURRENT
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.net.ProxyInfo
-import android.net.VpnService as AndroidVpnService
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -21,12 +19,12 @@ import dev.mahdisml.webimmortalguards.Strings.home_text_on
 import dev.mahdisml.webimmortalguards.Strings.package_name
 import dev.mahdisml.webimmortalguards.Strings.start_action
 import dev.mahdisml.webimmortalguards.Strings.stop_action
-import dev.mahdisml.webimmortalguards.Strings.vpn_address
+import dev.mahdisml.webimmortalguards.core.ConfigCache
 import dev.mahdisml.webimmortalguards.core.SmartCoreEngine
 import java.io.IOException
 
-class VpnService : AndroidVpnService() {
-    private val vpnAdapter = VpnAdapter()
+class VpnService : android.net.VpnService() {
+    private val vpnAdapter by lazy { VpnAdapter(applicationContext) }
     private var vpnInterface: ParcelFileDescriptor? = null
     private var starting = false
     private var generation = 0
@@ -54,7 +52,6 @@ class VpnService : AndroidVpnService() {
 
     override fun onDestroy() {
         stopVpn()
-        vpnAdapter.release()
         if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
@@ -64,6 +61,10 @@ class VpnService : AndroidVpnService() {
         starting = true
         val currentGeneration = ++generation
         try {
+            val configUri = ConfigCache.getCandidates(this)
+                .firstOrNull { it.startsWith("ss://", ignoreCase = true) }
+                ?: throw IllegalStateException("No cached Shadowsocks config is available yet")
+
             val channel = NotificationChannel(
                 channel_id, app_name, NotificationManager.IMPORTANCE_LOW
             )
@@ -85,36 +86,36 @@ class VpnService : AndroidVpnService() {
                 .build()
             startForeground(1, notification)
 
-            vpnAdapter.start { ready ->
+            val builder = Builder()
+                .setSession(app_name)
+                .setBlocking(false)
+                .setMtu(1500)
+                .setUnderlyingNetworks(null)
+                .setMetered(false)
+                .addDisallowedApplication(package_name)
+                .addAddress("198.18.0.1", 30)
+                .addRoute("0.0.0.0", 0)
+                .addAddress("fc00::1", 126)
+                .addRoute("::", 0)
+                .addDnsServer("198.18.0.2")
+
+            val established = builder.establish()
+                ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
+            vpnInterface = established
+
+            vpnAdapter.start(established, configUri) { ready ->
                 if (currentGeneration != generation || !starting) return@start
                 if (!ready) {
-                    Log.e("Sml", "Local proxy failed to start")
+                    Log.e("Sml", "Xray/Hev pipeline failed to start")
                     failStart()
                     return@start
                 }
-                try {
-                    val builder = Builder()
-                        .setSession(app_name)
-                        .setUnderlyingNetworks(null)
-                        .setMetered(false)
-                        .addDisallowedApplication(package_name)
-                        .setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", 4525))
-                        .addAddress(vpn_address, 32)
-                        .addDnsServer("8.8.8.8")
-                    val established = builder.establish()
-                    if (established == null) {
-                        throw IllegalStateException("VpnService.Builder.establish() returned null")
-                    }
-                    vpnInterface = established
-                    starting = false
-                    smartCoreEngine = SmartCoreEngine(this@VpnService, vpnAdapter).also { it.start() }
-                } catch (e: Exception) {
-                    Log.e("Sml", "Unable to establish VPN interface", e)
-                    failStart()
-                }
+                starting = false
+                smartCoreEngine = SmartCoreEngine(this@VpnService, vpnAdapter).also { it.start() }
+                Log.i("Sml", "Xray SOCKS and Hev TUN pipeline started")
             }
-        } catch (e: Exception) {
-            Log.e("Sml", "Unable to start VPN service", e)
+        } catch (error: Exception) {
+            Log.e("Sml", "Unable to start VPN service", error)
             failStart()
         }
     }
@@ -148,8 +149,8 @@ class VpnService : AndroidVpnService() {
     private fun closeVpnInterface() {
         try {
             vpnInterface?.close()
-        } catch (e: IOException) {
-            Log.w("Sml", "Failed to close VPN interface", e)
+        } catch (error: IOException) {
+            Log.w("Sml", "Failed to close VPN interface", error)
         } finally {
             vpnInterface = null
         }

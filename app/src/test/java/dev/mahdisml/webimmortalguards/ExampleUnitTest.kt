@@ -4,18 +4,20 @@ import dev.mahdisml.webimmortalguards.core.Chayi
 import dev.mahdisml.webimmortalguards.net.ShadowsocksUriParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ExampleUnitTest {
     @Test
-    fun parsesSip002ShadowsocksUriAndRedactsPassword() {
-        val encoded = java.util.Base64.getEncoder().encodeToString("aes-128-gcm:test-password".toByteArray())
+    fun parsesSip002ShadowsocksUriWithSlashInsideBase64UserInfo() {
+        val credentials = "2022-blake3-chacha20-poly1305:fake/password=="
+        val encoded = java.util.Base64.getEncoder().encodeToString(credentials.toByteArray())
         val config = ShadowsocksUriParser.parse("ss://$encoded@192.0.2.10:443#test-node")
-        assertEquals("aes-128-gcm", config.method)
-        assertEquals("test-password", config.password)
+        assertEquals("2022-blake3-chacha20-poly1305", config.method)
+        assertEquals("fake/password==", config.password)
         assertEquals("192.0.2.10", config.host)
         assertEquals(443, config.port)
-        assertEquals(false, config.toString().contains("test-password"))
+        assertFalse(config.toString().contains("fake/password"))
     }
 
     @Test

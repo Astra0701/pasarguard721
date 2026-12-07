@@ -28,6 +28,32 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Download checksum-pinned native engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          curl --fail --location --retry 3 \
+            https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar \
+            -o "$tmp/hev-socks5-tunnel.aar"
+          echo "ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9  $tmp/hev-socks5-tunnel.aar" | sha256sum --check
+          cp "$tmp/hev-socks5-tunnel.aar" app/libs/hev-socks5-tunnel.aar
+
+          curl --fail --location --retry 3 \
+            https://github.com/XTLS/libXray/releases/download/v26.11.9/libxray-android.zip \
+            -o "$tmp/libxray-android.zip"
+          echo "1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48  $tmp/libxray-android.zip" | sha256sum --check
+          mkdir "$tmp/libxray"
+          unzip -q "$tmp/libxray-android.zip" -d "$tmp/libxray"
+          libxray_aar="$(find "$tmp/libxray" -type f -iname '*.aar' -print -quit)"
+          test -n "$libxray_aar"
+          cp "$libxray_aar" app/libs/libxray.aar
+          test -s app/libs/hev-socks5-tunnel.aar
+          test -s app/libs/libxray.aar
+
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 

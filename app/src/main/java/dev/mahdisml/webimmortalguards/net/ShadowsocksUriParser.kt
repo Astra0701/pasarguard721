@@ -22,15 +22,13 @@ object ShadowsocksUriParser {
         require(link.startsWith("ss://", ignoreCase = true)) { "Not a Shadowsocks URI" }
         val withoutScheme = link.substringAfter("://")
         val fragmentFree = withoutScheme.substringBefore('#').substringBefore('?')
-        val authority = fragmentFree.substringBefore('/')
-        require(authority.isNotBlank()) { "Missing Shadowsocks authority" }
-
-        val at = authority.lastIndexOf('@')
-        require(at > 0 && at < authority.lastIndex) {
+        // Base64 user-info may itself contain '/', so never split the whole URI at '/'.
+        val at = fragmentFree.lastIndexOf('@')
+        require(at > 0 && at < fragmentFree.lastIndex) {
             "Expected SIP002 user-info followed by @host:port"
         }
-        val userInfo = percentDecode(authority.substring(0, at))
-        val endpoint = authority.substring(at + 1)
+        val userInfo = percentDecode(fragmentFree.substring(0, at))
+        val endpoint = fragmentFree.substring(at + 1).substringBefore('/').trim()
         val credentials = decodeUserInfo(userInfo)
         val separator = credentials.indexOf(':')
         require(separator > 0 && separator < credentials.lastIndex) {
