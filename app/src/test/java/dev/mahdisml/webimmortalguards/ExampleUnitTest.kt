@@ -10,14 +10,14 @@ import org.junit.Test
 class ExampleUnitTest {
     @Test
     fun parsesSip002ShadowsocksUriWithSlashInsideBase64UserInfo() {
-        val credentials = "2022-blake3-chacha20-poly1305:fake/password=="
+        val credentials = "2022-blake3-chacha20-poly1305:e;?Re_+-/Ez5%ph6wL.6"
         val encoded = java.util.Base64.getEncoder().encodeToString(credentials.toByteArray())
         val config = ShadowsocksUriParser.parse("ss://$encoded@192.0.2.10:443#test-node")
         assertEquals("2022-blake3-chacha20-poly1305", config.method)
-        assertEquals("fake/password==", config.password)
+        assertEquals("e;?Re_+-/Ez5%ph6wL.6", config.password)
         assertEquals("192.0.2.10", config.host)
         assertEquals(443, config.port)
-        assertFalse(config.toString().contains("fake/password"))
+        assertFalse(config.toString().contains("e;?Re_+-/Ez5%ph6wL.6"))
     }
 
     @Test

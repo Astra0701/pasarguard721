@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Runtime-reflected native bridge classes must survive release shrinking.
+-keep class libXray.** { *; }
+-keep interface libXray.** { *; }
+-keep class hev.htproxy.** { *; }

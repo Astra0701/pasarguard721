@@ -24,7 +24,7 @@ import dev.mahdisml.webimmortalguards.core.SmartCoreEngine
 import java.io.IOException
 
 class VpnService : android.net.VpnService() {
-    private val vpnAdapter by lazy { VpnAdapter(applicationContext) }
+    private val vpnAdapter by lazy { VpnAdapter(this) }
     private var vpnInterface: ParcelFileDescriptor? = null
     private var starting = false
     private var generation = 0

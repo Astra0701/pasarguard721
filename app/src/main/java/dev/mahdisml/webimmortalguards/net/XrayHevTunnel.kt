@@ -7,7 +7,6 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -236,7 +235,7 @@ private class HevTunnelBridge(context: Context) {
             Charsets.UTF_8
         )
         val method = serviceClass.getMethod(
-            "TProxyStartService", String::class.java, Int::class.javaPrimitiveType
+            "TProxyStartService", String::class.java, Int::class.javaPrimitiveType!!
         )
         return method.invoke(null, configFile.absolutePath, tun.fd) as? Boolean == true
     }

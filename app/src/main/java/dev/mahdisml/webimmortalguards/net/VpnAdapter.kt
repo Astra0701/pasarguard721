@@ -1,6 +1,5 @@
 package dev.mahdisml.webimmortalguards.net
 
-import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -14,7 +13,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Owns the Xray -> local SOCKS5 -> Hev tun2socks lifecycle.
  * No server credential is written to disk or emitted to logs.
  */
-class VpnAdapter(private val context: Context) {
+class VpnAdapter(private val vpnService: android.net.VpnService) {
+    private val context = vpnService.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleGeneration = AtomicInteger(0)
 
@@ -32,6 +32,7 @@ class VpnAdapter(private val context: Context) {
         }
     }
 
+    @Synchronized
     private fun startTunnel(
         configUri: String,
         tunInterface: ParcelFileDescriptor,
@@ -40,7 +41,7 @@ class VpnAdapter(private val context: Context) {
         return try {
             tunnel?.stop()
             val parsed = ShadowsocksUriParser.parse(configUri)
-            val candidate = XrayHevTunnel(context, context as android.net.VpnService, tunInterface, parsed)
+            val candidate = XrayHevTunnel(context, vpnService, tunInterface, parsed)
             if (generation != lifecycleGeneration.get()) return false
             if (!candidate.start()) return false
             if (generation != lifecycleGeneration.get()) {
@@ -75,18 +76,17 @@ class VpnAdapter(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun stop() {
         lifecycleGeneration.incrementAndGet()
         val current = tunnel
         tunnel = null
         activeUri = null
         tun = null
-        scope.launch {
-            try {
-                current?.stop()
-            } catch (error: Exception) {
-                Log.w("VpnAdapter", "Tunnel stop returned an error", error)
-            }
+        try {
+            current?.stop()
+        } catch (error: Exception) {
+            Log.w("VpnAdapter", "Tunnel stop returned an error", error)
         }
     }
 
