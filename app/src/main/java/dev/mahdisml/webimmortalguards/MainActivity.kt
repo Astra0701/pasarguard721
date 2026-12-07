@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
 import dev.mahdisml.webimmortalguards.Strings.setting_1
 import dev.mahdisml.webimmortalguards.Strings.setting_1_1
 import dev.mahdisml.webimmortalguards.Strings.version
@@ -63,6 +64,14 @@ import dev.mahdisml.webimmortalguards.ui.theme.Ubuntu_Regular
 import dev.mahdisml.webimmortalguards.ui.theme.WebImmortalGuardsTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 0x0F) {
+            ViewModelProvider(this)[MainViewModel::class.java]
+                .onVpnPermissionResult(this, resultCode == RESULT_OK)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
