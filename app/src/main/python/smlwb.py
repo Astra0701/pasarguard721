@@ -150,17 +150,34 @@ class ThreadedServer(object):
         self.sock.bind((self.host, self.port))
 
     def listen(self):
-        self.sock.listen(
-            128)
+        self.sock.listen(128)
+        while not _stop_event.is_set():
+            try:
+                client_sock, client_addr = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
 
-        while True:
-            client_sock, client_addr = self.sock.accept()
             client_sock.settimeout(my_socket_timeout)
-
+            if _stop_event.is_set():
+                client_sock.close()
+                break
             time.sleep(accept_time_sleep)
-            thread_up = threading.Thread(target=self.my_upstream, args=(client_sock,))
-            thread_up.daemon = True
+            thread_up = threading.Thread(
+                target=self.my_upstream, args=(client_sock,), daemon=True
+            )
             thread_up.start()
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
     def handle_client_request(self, client_socket):
         data = client_socket.recv(16384)
