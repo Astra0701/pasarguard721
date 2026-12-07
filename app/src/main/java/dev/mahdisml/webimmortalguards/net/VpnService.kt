@@ -130,7 +130,6 @@ class VpnService : AndroidVpnService() {
     private fun stopVpn() {
         generation++
         starting = false
-        isServiceRunning = false
         vpnAdapter.stop()
         closeVpnInterface()
         try {
