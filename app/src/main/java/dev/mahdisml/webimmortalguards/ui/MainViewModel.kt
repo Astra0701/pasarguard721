@@ -48,6 +48,24 @@ class MainViewModel : ViewModel() {
             (ctx as Activity).startActivityForResult(prepared,0x0F)
         }
     }
+    fun onVpnPermissionResult(ctx: Context, granted: Boolean) {
+        if (!granted) {
+            vpnState = false
+            return
+        }
+        if (vpnController == null) vpnController = VpnController(ctx)
+        vpnController?.startVpn()
+        viewModelScope.launch {
+            repeat(40) {
+                delay(250)
+                val running = vpnController?.isOn() == true
+                vpnState = running
+                if (running) return@launch
+            }
+            vpnState = vpnController?.isOn() == true
+        }
+    }
+
     fun checkVpnState(ctx:Context){
         viewModelScope.launch {
             if(vpnController == null){
