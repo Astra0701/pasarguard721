@@ -30,6 +30,11 @@ class VpnService : AndroidVpnService() {
     private var starting = false
     private var generation = 0
 
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,6 +53,7 @@ class VpnService : AndroidVpnService() {
     override fun onDestroy() {
         stopVpn()
         vpnAdapter.release()
+        if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
 
@@ -99,7 +105,6 @@ class VpnService : AndroidVpnService() {
                     }
                     vpnInterface = established
                     starting = false
-                    isServiceRunning = true
                 } catch (e: Exception) {
                     Log.e("Sml", "Unable to establish VPN interface", e)
                     failStart()
@@ -114,7 +119,6 @@ class VpnService : AndroidVpnService() {
     private fun failStart() {
         generation++
         starting = false
-        isServiceRunning = false
         vpnAdapter.stop()
         closeVpnInterface()
         try {
@@ -149,7 +153,8 @@ class VpnService : AndroidVpnService() {
 
     companion object {
         @Volatile
-        var isServiceRunning: Boolean = false
-            private set
+        private var activeInstance: VpnService? = null
+
+        fun isServiceRunning(): Boolean = activeInstance?.isOn() == true
     }
 }
