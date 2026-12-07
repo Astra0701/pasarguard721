@@ -54,6 +54,8 @@ class TelegramHunterWorker(
                 }
             }
 
+            if (checked == 0) return@withContext Result.retry()
+
             val saved = ConfigCache.merge(applicationContext, discovered)
             ConfigCache.markChecked(applicationContext)
             Result.success(
@@ -101,17 +103,18 @@ class TelegramHunterWorker(
     }
 
     private fun extractCandidates(html: String): List<String> {
-        val visibleText = html
-            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
-            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
-            .replace(Regex("(?s)<[^>]+>"), " ")
+        val decodedHtml = html
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
-
-        val matcher = CONFIG_PATTERN.matcher(visibleText)
+        val visibleText = decodedHtml
+            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
+            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
+            .replace(Regex("(?s)<[^>]+>"), " ")
+        // Scan markup as well as visible text so config links in href attributes are retained.
+        val matcher = CONFIG_PATTERN.matcher("$decodedHtml $visibleText")
         val results = LinkedHashSet<String>()
         while (matcher.find() && results.size < MAX_CONFIGS_PER_CHANNEL) {
             val value = matcher.group().trimEnd('.', ',', ';', ')', ']', '}', '"', '\'')
@@ -138,7 +141,7 @@ class TelegramHunterWorker(
         )
 
         private val CONFIG_PATTERN = Pattern.compile(
-            """(?i)(?:vless|vmess|trojan|ss)://[^\s<>"']+"""
+            """(?i)\b(?:vless|vmess|trojan|ss)://[^\s<>"']+"""
         )
     }
 }
@@ -170,6 +173,7 @@ internal object ConfigCache {
         }
 
         discovered.forEach { (uri, source) ->
+            merged.remove(uri)
             merged[uri] = JSONObject()
                 .put("uri", uri)
                 .put("source", source)
