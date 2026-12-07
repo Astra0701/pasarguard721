@@ -138,7 +138,7 @@ class TelegramHunterWorker(
         )
 
         private val CONFIG_PATTERN = Pattern.compile(
-            """(?i)(?:vless|vmess|trojan|ss)://[^\\s<>\\"']+"""
+            """(?i)(?:vless|vmess|trojan|ss)://[^\s<>"']+"""
         )
     }
 }
@@ -177,7 +177,7 @@ internal object ConfigCache {
         }
 
         val output = JSONArray()
-        merged.values.takeLast(MAX_CACHED_CONFIGS).forEach(output::put)
+        merged.values.takeLast(MAX_CACHED_CONFIGS).forEach { output.put(it) }
         prefs.edit().putString(KEY_ITEMS, output.toString()).apply()
         return output.length()
     }
