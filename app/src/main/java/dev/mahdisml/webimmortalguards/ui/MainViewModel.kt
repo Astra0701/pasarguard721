@@ -11,6 +11,7 @@ import dev.mahdisml.webimmortalguards.data.SettingsRepository
 import dev.mahdisml.webimmortalguards.net.VpnController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 class MainViewModel : ViewModel() {
     var pageState :Int? by mutableStateOf(null) //0=greeting,1=home,2=settings
@@ -27,12 +28,21 @@ class MainViewModel : ViewModel() {
             if (vpnController == null) {
                 vpnController = VpnController(ctx)
             }
-            vpnState = if (vpnState) {
+            if (vpnState || vpnController?.isOn() == true) {
                 vpnController?.endVpn()
-                false
+                vpnState = false
             } else {
                 vpnController?.startVpn()
-                true
+                // Reflect ON only after the service has actually established the VPN.
+                viewModelScope.launch {
+                    repeat(40) {
+                        delay(250)
+                        val running = vpnController?.isOn() == true
+                        vpnState = running
+                        if (running) return@launch
+                    }
+                    vpnState = vpnController?.isOn() == true
+                }
             }
         }else{
             (ctx as Activity).startActivityForResult(prepared,0x0F)
