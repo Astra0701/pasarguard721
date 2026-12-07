@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -49,9 +50,12 @@ class SmartCoreEngine(
     fun start() {
         if (registered) return
         try {
-            connectivity.registerDefaultNetworkCallback(networkCallback)
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            connectivity.registerNetworkCallback(request, networkCallback)
             registered = true
-            connectivity.activeNetwork?.let(::recordCurrentNetwork)
         } catch (error: Exception) {
             Log.w(TAG, "Network monitoring could not be registered", error)
         }
