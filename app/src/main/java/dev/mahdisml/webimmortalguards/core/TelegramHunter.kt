@@ -177,7 +177,7 @@ internal object ConfigCache {
         }
 
         val output = JSONArray()
-        merged.values.takeLast(MAX_CACHED_CONFIGS).forEach { output.put(it) }
+        merged.values.toList().takeLast(MAX_CACHED_CONFIGS).forEach { item -> output.put(item) }
         prefs.edit().putString(KEY_ITEMS, output.toString()).apply()
         return output.length()
     }
