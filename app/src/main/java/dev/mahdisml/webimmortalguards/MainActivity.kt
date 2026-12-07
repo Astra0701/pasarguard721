@@ -53,6 +53,7 @@ import dev.mahdisml.webimmortalguards.Strings.setting_1_1
 import dev.mahdisml.webimmortalguards.Strings.version
 import dev.mahdisml.webimmortalguards.core.AppCore
 import dev.mahdisml.webimmortalguards.core.AppCore.Companion.coloredShadow
+import dev.mahdisml.webimmortalguards.core.TelegramHunterScheduler
 import dev.mahdisml.webimmortalguards.ui.MainViewModel
 import dev.mahdisml.webimmortalguards.ui.theme.Cinder
 import dev.mahdisml.webimmortalguards.ui.theme.Gold
@@ -74,6 +75,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Schedule lightweight public-channel refresh; it never blocks app startup or VPN use.
+        TelegramHunterScheduler.schedule(this)
         setContent {
             val ctx = LocalContext.current
             val mainViewModel :MainViewModel = viewModel()
@@ -150,9 +153,6 @@ fun Greeting() {
             }
         }
     }
-
-
-
 }
 @OptIn(ExperimentalTextApi::class)
 @Composable
@@ -207,7 +207,7 @@ fun Home() {
                 text = Strings.app_name,
                 style = TextStyle(
                     brush = Brush.linearGradient(
-                        colors = listOf(GoldDark, Gold,GoldDark)
+                        colors = listOf(GoldDark, Gold,GoldDark),
                     ),
                     fontFamily = Ubuntu_Regular
                 ),
@@ -336,4 +336,3 @@ fun Settings() {
     }
 
 }
-
