@@ -74,7 +74,7 @@ class DnsOverFragment:
 
             query_url = self.url + query_base64
             ans = self.req.get(query_url, params=query_params, headers={'accept': 'application/dns-message'},
-                               proxies=self.fragment_proxy)
+                               proxies=self.fragment_proxy, timeout=10)
 
             if ans.status_code == 200 and ans.headers.get('content-type') == 'application/dns-message':
                 answer_msg = dns.message.from_wire(ans.content)
@@ -275,6 +275,9 @@ class ThreadedServer(object):
 
 def send_data_in_fragment(data, sock):
     l_data = len(data)
+    if l_data < num_fragment + 2:
+        sock.sendall(data)
+        return
     indices = random.sample(range(1, l_data - 1), num_fragment - 1)
     indices.sort()
 
