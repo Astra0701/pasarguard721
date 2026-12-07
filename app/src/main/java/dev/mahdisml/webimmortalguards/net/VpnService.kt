@@ -135,6 +135,8 @@ class VpnService : AndroidVpnService() {
     private fun stopVpn() {
         generation++
         starting = false
+        smartCoreEngine?.stop()
+        smartCoreEngine = null
         vpnAdapter.stop()
         closeVpnInterface()
         try {
