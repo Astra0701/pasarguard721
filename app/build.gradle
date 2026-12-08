@@ -20,7 +20,9 @@ android {
             useSupportLibrary true
         }
         ndk {
-            abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+            // The target Redmi device uses 64-bit ARM. Excluding emulator and
+            // 32-bit ABIs avoids bundling four copies of Xray/Go native libraries.
+            abiFilters "arm64-v8a"
         }
         python {
             version "3.8"
