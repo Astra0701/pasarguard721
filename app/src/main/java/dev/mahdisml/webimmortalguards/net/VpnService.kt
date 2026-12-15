@@ -106,7 +106,7 @@ class VpnService : VpnService() {
                 builder.setUnderlyingNetworks(null)
                 builder.setMetered(false)
                 builder.addDisallowedApplication(package_name)
-                builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1",4525))
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1",10701))
                 builder.addAddress(vpn_address, 32)
                 builder.addDnsServer("8.8.8.8")
 
