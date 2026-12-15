@@ -1,140 +1,361 @@
-import dns.message
-import dns.rdatatype
-import requests
 import base64
+import random
 import socket
 import threading
 import time
-import random
+import dns.message
+import dns.rdatatype
+import requests
 
-listen_PORT = 4525
+# Signature: 10701
+LISTEN_HOST = "127.0.0.1"
+LISTEN_PORT = 10701
 
-num_fragment = 300
-fragment_sleep = 0.001
+IS_LOGGING = False
+SOCKET_TIMEOUT = 18
+ACCEPT_SLEEP = 0.002
+FIRST_DATA_TIMEOUT = 2.5
 
-log_every_N_sec = 30
+# پروفایل‌های استراتژی ارسال بسته اول (از کم‌تاخیرترین به مقاوم‌ترین)
+STRATEGIES = [
+    {"name": "fast_direct", "mode": "direct", "sni_step": 0, "fallback_frags": 0, "sleep": 0.0},
+    {"name": "smart_sni_light", "mode": "smart_sni", "sni_step": 6, "fallback_frags": 6, "sleep": 0.0002},
+    {"name": "smart_sni_deep", "mode": "smart_sni", "sni_step": 2, "fallback_frags": 18, "sleep": 0.0006},
+]
 
-is_logging = False
+DOH_ENDPOINTS = [
+    "https://cloudflare-dns.com/dns-query",
+    "https://dns.google/dns-query",
+    "https://sky.rethinkdns.com/dns-query",
+]
 
-DNS_url = 'https://sky.rethinkdns.com/?dns='
-
-offline_DNS = {
-    'sky.rethinkdns.com': '172.67.162.27'
+OFFLINE_DNS = {
+    "cloudflare-dns.com": ["1.1.1.1", "1.0.0.1"],
+    "dns.google": ["8.8.8.8", "8.8.4.4"],
+    "sky.rethinkdns.com": ["172.67.162.27", "104.21.48.10"],
 }
 
-my_socket_timeout = 21
-first_time_sleep = 0.1
-accept_time_sleep = 0.01
+STATE_LOCK = threading.Lock()
+DNS_CACHE = {}          # host -> {"ips": [...], "best_ip": ..., "expires": ...}
+HOST_STRATEGY = {}      # (net_tag, host) -> {"strategy_idx": int, "scores": {name: float}, "updated": float}
+NET_PROFILE = {         # تشخیص کیفیت اینترنت لحظه‌ای
+    "tag": "unknown",
+    "rtt_ms": 250.0,
+    "last_probe": 0.0,
+}
 
-DNS_cache = {}
-IP_DL_traffic = {}
-IP_UL_traffic = {}
+
+def log(msg):
+    if IS_LOGGING:
+        print(msg)
 
 
-class DnsOverFragment:
+class NetworkMonitor:
+    """تشخیص وضعیت اینترنت و سرعت پایه شبکه بدون نیاز به تنظیم دستی."""
+
     def __init__(self):
-        self.url = DNS_url
-        self.req = requests.session()
-        self.fragment_proxy = {
-            'https': 'http://127.0.0.1:' + str(listen_PORT)
-        }
+        self.probe_targets = [
+            ("1.1.1.1", 443),
+            ("8.8.8.8", 443),
+        ]
 
-    def query(self, server_name):
+    def get_network_state(self):
+        now = time.time()
+        with STATE_LOCK:
+            if now - NET_PROFILE["last_probe"] < 15.0:
+                return dict(NET_PROFILE)
 
-        offline_ip = offline_DNS.get(server_name, None)
-        if offline_ip is not None:
-            if is_logging:
-                print('offline DNS -->', server_name, offline_ip)
-            return offline_ip
+        samples = []
+        for host, port in self.probe_targets:
+            t0 = time.perf_counter()
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(1.5)
+            try:
+                s.connect((host, port))
+                dt_ms = (time.perf_counter() - t0) * 1000.0
+                samples.append(dt_ms)
+            except Exception:
+                pass
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
 
-        cache_ip = DNS_cache.get(server_name, None)
-        if cache_ip is not None:
-            if is_logging:
-                print('cached DNS -->', server_name, cache_ip)
-            return cache_ip
+        if samples:
+            avg_rtt = sum(samples) / len(samples)
+            if avg_rtt < 90:
+                tag = "fast_net"
+            elif avg_rtt < 220:
+                tag = "normal_net"
+            else:
+                tag = "congested_net"
+        else:
+            avg_rtt = 999.0
+            tag = "degraded_net"
 
-        query_params = {
-            'type': 'A',
-            'ct': 'application/dns-message',
-        }
-        if is_logging:
-            print(f'online DNS Query', server_name)
-        try:
-            query_message = dns.message.make_query(server_name, 'A')
-            query_wire = query_message.to_wire()
-            query_base64 = base64.urlsafe_b64encode(query_wire).decode('utf-8')
-            query_base64 = query_base64.replace('=', '')
+        with STATE_LOCK:
+            NET_PROFILE["tag"] = tag
+            NET_PROFILE["rtt_ms"] = round(avg_rtt, 1)
+            NET_PROFILE["last_probe"] = now
+            return dict(NET_PROFILE)
 
-            query_url = self.url + query_base64
-            ans = self.req.get(query_url, params=query_params, headers={'accept': 'application/dns-message'},
-                               proxies=self.fragment_proxy)
 
-            if ans.status_code == 200 and ans.headers.get('content-type') == 'application/dns-message':
-                answer_msg = dns.message.from_wire(ans.content)
+class SmartStrategyEngine:
+    """امتیازدهی به استراتژی‌ها و جایگزینی خودکار گزینه بهتر برای هر هاست."""
 
-                resolved_ip = None
-                for x in answer_msg.answer:
-                    if x.rdtype == dns.rdatatype.A:
-                        resolved_ip = x[0].address
-                        DNS_cache[server_name] = resolved_ip
-                        if is_logging:
-                            print("################# DNS Cache is : ####################")
-                            print(DNS_cache)
-                            # later.
-                            print("#####################################################")
+    def pick_strategy(self, net_tag: str, host: str):
+        key = (net_tag, host)
+        with STATE_LOCK:
+            entry = HOST_STRATEGY.get(key)
+            if not entry:
+                start_idx = 0 if net_tag == "fast_net" else 1
+                scores = {st["name"]: 50.0 for st in STRATEGIES}
+                entry = {
+                    "strategy_idx": start_idx,
+                    "scores": scores,
+                    "updated": time.time(),
+                }
+                HOST_STRATEGY[key] = entry
+            return STRATEGIES[entry["strategy_idx"]]
+
+    def record_outcome(self, net_tag: str, host: str, strategy_name: str, success: bool, latency_ms: float):
+        key = (net_tag, host)
+        with STATE_LOCK:
+            entry = HOST_STRATEGY.get(key)
+            if not entry:
+                return
+            current_score = entry["scores"].get(strategy_name, 50.0)
+            if success:
+                speed_bonus = max(1.0, 25.0 - (latency_ms / 40.0))
+                new_score = min(100.0, current_score + speed_bonus)
+            else:
+                new_score = max(0.0, current_score - 30.0)
+
+            entry["scores"][strategy_name] = round(new_score, 2)
+            entry["updated"] = time.time()
+
+            best_name = max(entry["scores"], key=lambda k: entry["scores"][k])
+            if entry["scores"][best_name] > entry["scores"][STRATEGIES[entry["strategy_idx"]]["name"]] + 8.0:
+                for idx, st in enumerate(STRATEGIES):
+                    if st["name"] == best_name:
+                        entry["strategy_idx"] = idx
+                        log(f"[ADAPT] {host} ({net_tag}) -> switched to {best_name} (scores={entry['scores']})")
                         break
-                if is_logging:
-                    print(f'online DNS --> Resolved {server_name} to {resolved_ip}')
-                return resolved_ip
-            else:
-                if is_logging:
-                    print(f'Error: {ans.status_code} {ans.reason}')
-        except Exception as e:
-            if is_logging:
-                print(repr(e))
+            elif not success:
+                next_idx = (entry["strategy_idx"] + 1) % len(STRATEGIES)
+                entry["strategy_idx"] = next_idx
+                log(f"[FAILOVER] {host} ({net_tag}) -> fallback to {STRATEGIES[next_idx]['name']}")
 
 
-def my_downstream(backend_sock, client_sock):
-    this_ip = backend_sock.getpeername()[0]
-    if this_ip not in IP_DL_traffic:
-        IP_DL_traffic[this_ip] = 0
+def find_sni_span(data: bytes):
+    try:
+        if len(data) < 43 or data[0] != 0x16:
+            return None
+        idx = 5
+        if data[idx] != 0x01:
+            return None
+        idx += 4 + 2 + 32
+        if idx >= len(data):
+            return None
+        session_id_len = data[idx]
+        idx += 1 + session_id_len
+        if idx + 2 > len(data):
+            return None
+        cipher_suites_len = int.from_bytes(data[idx:idx + 2], "big")
+        idx += 2 + cipher_suites_len
+        if idx >= len(data):
+            return None
+        comp_methods_len = data[idx]
+        idx += 1 + comp_methods_len
+        if idx + 2 > len(data):
+            return None
+        extensions_len = int.from_bytes(data[idx:idx + 2], "big")
+        idx += 2
+        end_ext = min(len(data), idx + extensions_len)
 
-    first_flag = True
-    while True:
+        while idx + 4 <= end_ext:
+            ext_type = int.from_bytes(data[idx:idx + 2], "big")
+            ext_len = int.from_bytes(data[idx + 2:idx + 4], "big")
+            ext_data_start = idx + 4
+            ext_data_end = min(end_ext, ext_data_start + ext_len)
+
+            if ext_type == 0x0000 and ext_data_end - ext_data_start >= 5:
+                list_len = int.from_bytes(data[ext_data_start:ext_data_start + 2], "big")
+                p = ext_data_start + 2
+                limit = min(ext_data_end, p + list_len)
+                while p + 3 <= limit:
+                    name_type = data[p]
+                    name_len = int.from_bytes(data[p + 1:p + 3], "big")
+                    name_start = p + 3
+                    name_end = min(limit, name_start + name_len)
+                    if name_type == 0 and name_end > name_start:
+                        return (name_start, name_end)
+                    p = name_end
+            idx = ext_data_end
+    except Exception:
+        return None
+    return None
+
+
+def send_with_strategy(data: bytes, sock: socket.socket, strategy: dict, net_tag: str):
+    n = len(data)
+    if n == 0:
+        return
+    mode = strategy["mode"]
+    if mode == "direct" or n == 1:
+        sock.sendall(data)
+        return
+
+    sleep_sec = strategy["sleep"] * (0.5 if net_tag == "congested_net" else 1.0)
+    split_points = set()
+
+    if mode == "smart_sni":
+        sni_span = find_sni_span(data)
+        if sni_span is not None:
+            sni_start, sni_end = sni_span
+            step = max(1, strategy["sni_step"])
+            if 1 < sni_start < n:
+                split_points.add(sni_start)
+            pos = sni_start + step
+            while pos < sni_end and pos < n:
+                split_points.add(pos)
+                pos += step
+            if 1 < sni_end < n:
+                split_points.add(sni_end)
+
+    if not split_points:
+        count = min(strategy["fallback_frags"], max(1, n - 1))
+        for p in random.sample(range(1, n), count):
+            split_points.add(p)
+
+    prev = 0
+    for pt in sorted(p for p in split_points if 0 < p < n):
+        sock.sendall(data[prev:pt])
+        prev = pt
+        if sleep_sec > 0:
+            time.sleep(sleep_sec)
+    if prev < n:
+        sock.sendall(data[prev:n])
+
+
+class SmartDnsResolver:
+    def __init__(self):
+        self.session = requests.Session()
+        self.proxy = {
+            "http": f"http://{LISTEN_HOST}:{LISTEN_PORT}",
+            "https": f"http://{LISTEN_HOST}:{LISTEN_PORT}",
+        }
+
+    def _query_all_a(self, endpoint: str, server_name: str, use_proxy: bool):
+        q = dns.message.make_query(server_name, "A")
+        wire = q.to_wire()
+        b64 = base64.urlsafe_b64encode(wire).decode("utf-8").rstrip("=")
+        resp = self.session.get(
+            endpoint,
+            params={"dns": b64},
+            headers={"accept": "application/dns-message", "content-type": "application/dns-message"},
+            proxies=(self.proxy if use_proxy else None),
+            timeout=5,
+        )
+        ips = []
+        if resp.status_code == 200 and "application/dns-message" in resp.headers.get("content-type", ""):
+            ans = dns.message.from_wire(resp.content)
+            for rrset in ans.answer:
+                if rrset.rdtype == dns.rdatatype.A:
+                    for item in rrset:
+                        ips.append(item.address)
+        return ips
+
+    def get_candidate_ips(self, server_name: str):
         try:
-            if first_flag:
-                first_flag = False
-                data = backend_sock.recv(16384)
-                if data:
-                    client_sock.sendall(data)
-                    IP_DL_traffic[this_ip] = IP_DL_traffic[this_ip] + len(data)
-                else:
-                    raise Exception('backend pipe close at first')
+            socket.inet_aton(server_name)
+            return [server_name]
+        except OSError:
+            pass
 
-            else:
-                data = backend_sock.recv(16384)
-                if data:
-                    client_sock.sendall(data)
-                    IP_DL_traffic[this_ip] = IP_DL_traffic[this_ip] + len(data)
-                else:
-                    raise Exception('backend pipe close')
+        now = time.time()
+        with STATE_LOCK:
+            cached = DNS_CACHE.get(server_name)
+            if cached and cached["expires"] > now:
+                ordered = list(cached["ips"])
+                if cached.get("best_ip") in ordered:
+                    ordered.remove(cached["best_ip"])
+                    ordered.insert(0, cached["best_ip"])
+                return ordered
 
-        except Exception as e:
-            time.sleep(2)
-            backend_sock.close()
-            client_sock.close()
-            return False
+        ips = []
+        for ep in DOH_ENDPOINTS:
+            try:
+                found = self._query_all_a(ep, server_name, use_proxy=True)
+                if found:
+                    ips = found
+                    break
+            except Exception:
+                pass
+
+        if not ips:
+            for ep in DOH_ENDPOINTS:
+                try:
+                    found = self._query_all_a(ep, server_name, use_proxy=False)
+                    if found:
+                        ips = found
+                        break
+                except Exception:
+                    pass
+
+        if not ips and server_name in OFFLINE_DNS:
+            ips = list(OFFLINE_DNS[server_name])
+
+        if ips:
+            with STATE_LOCK:
+                DNS_CACHE[server_name] = {
+                    "ips": ips,
+                    "best_ip": ips[0],
+                    "expires": now + 180.0,
+                }
+        return ips
+
+    def mark_best_ip(self, server_name: str, ip: str):
+        with STATE_LOCK:
+            if server_name in DNS_CACHE:
+                DNS_CACHE[server_name]["best_ip"] = ip
 
 
-def extract_server_name_and_port(data):
-    host_and_port = str(data).split()[1]
-    host, port = host_and_port.split(':')
-    return host, int(port)
+def pipe_downstream(backend_sock: socket.socket, client_sock: socket.socket):
+    try:
+        while True:
+            data = backend_sock.recv(32768)
+            if not data:
+                break
+            client_sock.sendall(data)
+    except Exception:
+        pass
+    finally:
+        for s in (backend_sock, client_sock):
+            try:
+                s.close()
+            except Exception:
+                pass
 
 
-class ThreadedServer(object):
-    def __init__(self, host, port):
-        self.DoH = DnsOverFragment()
+def parse_connect_target(header_bytes: bytes):
+    first_line = header_bytes.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+    target = first_line.split()[1]
+    if target.startswith("[") and "]:" in target:
+        host, port_str = target[1:].split("]:", 1)
+    elif ":" in target:
+        host, port_str = target.rsplit(":", 1)
+    else:
+        host, port_str = target, "443"
+    return host.strip(), int(port_str.strip())
+
+
+class AdaptiveProxyServer:
+    def __init__(self, host: str, port: int):
+        self.net_mon = NetworkMonitor()
+        self.engine = SmartStrategyEngine()
+        self.resolver = SmartDnsResolver()
         self.host = host
         self.port = port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -142,129 +363,118 @@ class ThreadedServer(object):
         self.sock.bind((self.host, self.port))
 
     def listen(self):
-        self.sock.listen(
-            128)
-
+        self.sock.listen(256)
         while True:
-            client_sock, client_addr = self.sock.accept()
-            client_sock.settimeout(my_socket_timeout)
+            try:
+                client_sock, _ = self.sock.accept()
+                client_sock.settimeout(SOCKET_TIMEOUT)
+                threading.Thread(target=self.handle_client, args=(client_sock,), daemon=True).start()
+                if ACCEPT_SLEEP > 0:
+                    time.sleep(ACCEPT_SLEEP)
+            except Exception:
+                pass
 
-            time.sleep(accept_time_sleep)
-            thread_up = threading.Thread(target=self.my_upstream, args=(client_sock,))
-            thread_up.daemon = True
-            thread_up.start()
+    def _connect_fastest_ip(self, host: str, port: int):
+        candidates = self.resolver.get_candidate_ips(host)
+        if not candidates:
+            return None, None
 
-    def handle_client_request(self, client_socket):
-        data = client_socket.recv(16384)
+        for ip in candidates:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(5.0)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            t0 = time.perf_counter()
+            try:
+                s.connect((ip, port))
+                s.settimeout(SOCKET_TIMEOUT)
+                rtt = (time.perf_counter() - t0) * 1000.0
+                self.resolver.mark_best_ip(host, ip)
+                return s, rtt
+            except Exception:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        return None, None
 
-        if data[:7] == b'CONNECT':
-            server_name, server_port = extract_server_name_and_port(data)
-        elif (data[:3] == b'GET') or (data[:4] == b'POST'):
-            q_line = str(data).split('\r\n')
-            q_url = q_line[0].split()[1]
-            q_url = q_url.replace('http://', 'https://')
-            if is_logging:
-                print('redirect http to HTTPS', q_url)
-            response_data = 'HTTP/1.1 302 Found\r\nLocation: ' + q_url + '\r\nProxy-agent: MyProxy/1.0\r\n\r\n'
-            client_socket.sendall(response_data.encode())
-            client_socket.close()
-            return None
-        else:
-            if is_logging:
-                print('Unknown Method', str(data[:10]))
-            response_data = b'HTTP/1.1 400 Bad Request\r\nProxy-agent: MyProxy/1.0\r\n\r\n'
-            client_socket.sendall(response_data)
-            client_socket.close()
-            return None
-
-        if is_logging:
-            print(server_name, '-->', server_port)
+    def handle_client(self, client_sock: socket.socket):
+        backend_sock = None
+        net_state = self.net_mon.get_network_state()
+        net_tag = net_state["tag"]
+        host = ""
+        strategy = STRATEGIES[1]
 
         try:
-            server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            server_socket.settimeout(my_socket_timeout)
-            server_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            head = client_sock.recv(16384)
+            if not head:
+                client_sock.close()
+                return
+
+            if not head.startswith(b"CONNECT "):
+                if head.startswith((b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ")):
+                    first_line = head.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+                    parts = first_line.split()
+                    if len(parts) >= 2 and parts[1].startswith("http://"):
+                        https_url = "https://" + parts[1][len("http://"):]
+                        resp = (
+                            f"HTTP/1.1 302 Found\r\nLocation: {https_url}\r\n"
+                            f"Proxy-agent: AdaptiveGuard-10701\r\nContent-Length: 0\r\n\r\n"
+                        ).encode("latin-1")
+                        client_sock.sendall(resp)
+                        client_sock.close()
+                        return
+                client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                client_sock.close()
+                return
+
+            host, port = parse_connect_target(head)
+            backend_sock, connect_rtt = self._connect_fastest_ip(host, port)
+            if backend_sock is None:
+                client_sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                client_sock.close()
+                return
+
+            client_sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+
+            strategy = self.engine.pick_strategy(net_tag, host)
+            client_sock.settimeout(FIRST_DATA_TIMEOUT)
             try:
-                socket.inet_aton(server_name)
-                server_ip = server_name
-            except socket.error:
-                server_ip = self.DoH.query(server_name)
+                first_data = client_sock.recv(16384)
+            except socket.timeout:
+                first_data = b""
+            finally:
+                client_sock.settimeout(SOCKET_TIMEOUT)
 
-            server_socket.connect((server_ip, server_port))
-            response_data = b'HTTP/1.1 200 Connection established\r\nProxy-agent: MyProxy/1.0\r\n\r\n'
-            client_socket.sendall(response_data)
-            return server_socket
-        except Exception as e:
-            if is_logging:
-                print(repr(e))
-            response_data = b'HTTP/1.1 502 Bad Gateway\r\nProxy-agent: MyProxy/1.0\r\n\r\n'
-            client_socket.sendall(response_data)
-            client_socket.close()
-            server_socket.close()
-            return None
-
-    def my_upstream(self, client_sock):
-        first_flag = True
-        backend_sock = self.handle_client_request(client_sock)
-
-        if backend_sock is None:
-            client_sock.close()
-            return False
-
-        this_ip = backend_sock.getpeername()[0]
-        if this_ip not in IP_UL_traffic:
-            IP_UL_traffic[this_ip] = 0
-
-        while True:
-            try:
-                if first_flag:
-                    first_flag = False
-
-                    time.sleep(first_time_sleep)
-                    data = client_sock.recv(16384)
-
-                    if data:
-                        thread_down = threading.Thread(target=my_downstream, args=(backend_sock, client_sock))
-                        thread_down.daemon = True
-                        thread_down.start()
-                        send_data_in_fragment(data, backend_sock)
-                        IP_UL_traffic[this_ip] = IP_UL_traffic[this_ip] + len(data)
-
-                    else:
-                        raise Exception('cli syn close')
-
-                else:
-                    data = client_sock.recv(16384)
-                    if data:
-                        backend_sock.sendall(data)
-                        IP_UL_traffic[this_ip] = IP_UL_traffic[this_ip] + len(data)
-                    else:
-                        raise Exception('cli pipe close')
-
-            except Exception as e:
-                time.sleep(2)
+            if not first_data:
                 client_sock.close()
                 backend_sock.close()
-                return False
+                return
 
+            threading.Thread(target=pipe_downstream, args=(backend_sock, client_sock), daemon=True).start()
 
-def send_data_in_fragment(data, sock):
-    l_data = len(data)
-    indices = random.sample(range(1, l_data - 1), num_fragment - 1)
-    indices.sort()
+            t_send = time.perf_counter()
+            send_with_strategy(first_data, backend_sock, strategy, net_tag)
+            send_rtt = (time.perf_counter() - t_send) * 1000.0
+            self.engine.record_outcome(net_tag, host, strategy["name"], True, connect_rtt + send_rtt)
 
-    i_pre = 0
-    for i in indices:
-        fragment_data = data[i_pre:i]
-        i_pre = i
-        sock.sendall(fragment_data)
-        time.sleep(fragment_sleep)
-    fragment_data = data[i_pre:l_data]
-    sock.sendall(fragment_data)
-    if is_logging:
-        print('----------finish------------')
+            while True:
+                data = client_sock.recv(32768)
+                if not data:
+                    break
+                backend_sock.sendall(data)
+
+        except Exception as e:
+            log(f"Client error ({host}): {repr(e)}")
+            if host:
+                self.engine.record_outcome(net_tag, host, strategy["name"], False, 999.0)
+            for s in (client_sock, backend_sock):
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
 
 
 def main():
-    print("Now listening at: 127.0.0.1:" + str(listen_PORT))
-    ThreadedServer('', listen_PORT).listen()
+    print(f"AdaptiveGuard [10701] listening on {LISTEN_HOST}:{LISTEN_PORT}")
+    AdaptiveProxyServer(LISTEN_HOST, LISTEN_PORT).listen()
